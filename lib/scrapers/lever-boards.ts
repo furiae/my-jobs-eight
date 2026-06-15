@@ -41,6 +41,9 @@ const LEVER_COMPANIES = [
   { slug: "mux", name: "Mux" },
   { slug: "livekit", name: "LiveKit" },
   { slug: "temporal-technologies", name: "Temporal" },
+  // Added 2026-06-14 — verified live on the Lever API
+  { slug: "whoop", name: "WHOOP" },
+  { slug: "gopuff", name: "Gopuff" },
 ];
 
 const DESIGN_KEYWORDS = [

@@ -66,6 +66,14 @@ const GREENHOUSE_COMPANIES = [
   { slug: "contentful", name: "Contentful" },
   { slug: "amplitude", name: "Amplitude" },
   { slug: "mixpanel", name: "Mixpanel" },
+  // Added 2026-06-14 — verified live on the Greenhouse API
+  { slug: "monzo", name: "Monzo" },
+  { slug: "gocardless", name: "GoCardless" },
+  { slug: "faire", name: "Faire" },
+  { slug: "scaleai", name: "Scale AI" },
+  { slug: "flexport", name: "Flexport" },
+  { slug: "circleci", name: "CircleCI" },
+  { slug: "checkr", name: "Checkr" },
 ];
 
 const DESIGN_KEYWORDS = [

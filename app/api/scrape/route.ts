@@ -33,14 +33,30 @@ import { scrapeGreenhouseBoards } from "@/lib/scrapers/greenhouse-boards";
 import { scrapeLeverBoards } from "@/lib/scrapers/lever-boards";
 import { scrapeUxcel } from "@/lib/scrapers/uxcel";
 import { scrapeAshbyBoards } from "@/lib/scrapers/ashby-boards";
-import { upsertJobs } from "@/lib/db";
+import { scrapeRemoteOK } from "@/lib/scrapers/remoteok";
+import { scrapeArbeitnow } from "@/lib/scrapers/arbeitnow";
+import { scrapeTheMuse } from "@/lib/scrapers/themuse";
+import { upsertJobs, pruneOldJobs } from "@/lib/db";
+import { isDesignRole } from "@/lib/relevance";
 import { closeBrowser } from "@/lib/scrapers/browser";
 
 export const maxDuration = 120;
 
-export async function GET() {
+// Only the scheduled jobs (GitHub Action sends SCRAPE_SECRET; Vercel cron sends
+// CRON_SECRET) may trigger a scrape. If no secret is configured, allow (dev).
+function authorized(req: Request): boolean {
+  const expected = [process.env.SCRAPE_SECRET, process.env.CRON_SECRET].filter(Boolean);
+  if (expected.length === 0) return true;
+  const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  return expected.includes(token);
+}
+
+async function runScrape(req: Request) {
+  if (!authorized(req)) {
+    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
   try {
-    const [wwr, remotive, uiux, remotejobs, linkedin, indeed, dice, monster, flexjobs, jobicy, himalayas, authenticjobs, workingnomads, rssFeeds, reddit, dribbble, coroflot, aiga, krop, behance, glassdoor, wellfound, justremote, powertofly, builtin, ycombinator, remoteio, nodesk, designjobs, toptal, greenhouseBoards, leverBoards, uxcel, ashbyBoards] = await Promise.allSettled([
+    const [wwr, remotive, uiux, remotejobs, linkedin, indeed, dice, monster, flexjobs, jobicy, himalayas, authenticjobs, workingnomads, rssFeeds, reddit, dribbble, coroflot, aiga, krop, behance, glassdoor, wellfound, justremote, powertofly, builtin, ycombinator, remoteio, nodesk, designjobs, toptal, greenhouseBoards, leverBoards, uxcel, ashbyBoards, remoteok, arbeitnow, themuse] = await Promise.allSettled([
       scrapeWeWorkRemotely(),
       scrapeRemotive(),
       scrapeUIUXJobsBoard(),
@@ -75,15 +91,25 @@ export async function GET() {
       scrapeLeverBoards(),
       scrapeUxcel(),
       scrapeAshbyBoards(),
+      scrapeRemoteOK(),
+      scrapeArbeitnow(),
+      scrapeTheMuse(),
     ]);
 
-    const results = { wwr, remotive, uiux, remotejobs, linkedin, indeed, dice, monster, flexjobs, jobicy, himalayas, authenticjobs, workingnomads, rssFeeds, reddit, dribbble, coroflot, aiga, krop, behance, glassdoor, wellfound, justremote, powertofly, builtin, ycombinator, remoteio, nodesk, designjobs, toptal, greenhouseBoards, leverBoards, uxcel, ashbyBoards };
+    const results = { wwr, remotive, uiux, remotejobs, linkedin, indeed, dice, monster, flexjobs, jobicy, himalayas, authenticjobs, workingnomads, rssFeeds, reddit, dribbble, coroflot, aiga, krop, behance, glassdoor, wellfound, justremote, powertofly, builtin, ycombinator, remoteio, nodesk, designjobs, toptal, greenhouseBoards, leverBoards, uxcel, ashbyBoards, remoteok, arbeitnow, themuse };
 
     const allJobs = Object.values(results).flatMap(
       (r) => (r.status === "fulfilled" ? r.value : [])
     );
 
-    const inserted = await upsertJobs(allJobs);
+    // Relevance gate: only store design roles so broad aggregators can't dump
+    // unrelated jobs onto the board.
+    const relevant = allJobs.filter((j) => isDesignRole(j.title));
+
+    const inserted = await upsertJobs(relevant);
+
+    // Drop stale listings no longer seen in any source.
+    const pruned = await pruneOldJobs();
 
     const sources = Object.fromEntries(
       Object.entries(results).map(([key, r]) => [
@@ -97,7 +123,9 @@ export async function GET() {
     return NextResponse.json({
       ok: true,
       scraped: allJobs.length,
+      relevant: relevant.length,
       inserted,
+      pruned,
       sources,
     });
   } catch (err) {
@@ -107,6 +135,10 @@ export async function GET() {
   }
 }
 
-export async function POST() {
-  return GET();
+export async function GET(req: Request) {
+  return runScrape(req);
+}
+
+export async function POST(req: Request) {
+  return runScrape(req);
 }
