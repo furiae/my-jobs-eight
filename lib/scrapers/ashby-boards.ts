@@ -33,6 +33,11 @@ const ASHBY_COMPANIES = [
   { slug: "mercury", name: "Mercury" },
   { slug: "superhuman", name: "Superhuman" },
   { slug: "loom", name: "Loom" },
+  // Added 2026-06-14 — verified live on the Ashby API
+  { slug: "browserbase", name: "Browserbase" },
+  { slug: "decagon", name: "Decagon" },
+  { slug: "sierra", name: "Sierra" },
+  { slug: "cognition", name: "Cognition" },
 ];
 
 const DESIGN_KEYWORDS = [

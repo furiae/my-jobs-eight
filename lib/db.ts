@@ -24,12 +24,19 @@ export interface Job {
 export type SortField = "scraped_at" | "posted_at";
 export type SortDir = "desc" | "asc";
 
+// Hide postings older than this on the board (by posted date, falling back to
+// when we first scraped them). Keeps stale listings from lingering.
+export const MAX_AGE_DAYS = 45;
+// Delete jobs we haven't re-seen in any scrape for this long (applied jobs kept).
+export const PRUNE_AFTER_DAYS = 30;
+
 export async function getJobs(
   limit = 50,
   offset = 0,
   source?: string,
   sortField: SortField = "scraped_at",
-  sortDir: SortDir = "desc"
+  sortDir: SortDir = "desc",
+  maxAgeDays: number = MAX_AGE_DAYS
 ): Promise<{ jobs: Job[]; total: number }> {
   // sortField and sortDir are validated enum types — safe to interpolate as raw SQL.
   // Neon's sql tagged template doesn't support composable fragments (nested sql calls
@@ -38,24 +45,49 @@ export async function getJobs(
   const nulls = sortField === "posted_at" ? " NULLS LAST" : "";
   const orderBy = `ORDER BY j.${sortField} ${sortDir.toUpperCase()}${nulls}`;
 
+  // Build the shared WHERE (source + max-age) with positional params.
+  const where: string[] = [];
+  const params: unknown[] = [];
+  let p = 1;
+  if (source) {
+    where.push(`j.source = $${p++}`);
+    params.push(source);
+  }
+  if (maxAgeDays && maxAgeDays > 0) {
+    where.push(`COALESCE(j.posted_at, j.scraped_at) >= NOW() - $${p++}::interval`);
+    params.push(`${maxAgeDays} days`);
+  }
+  const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+
   const base = `
     SELECT j.*, a.status as application_status, a.ats_platform, a.error_message, a.cover_letter_text, a.apply_url
     FROM jobs j
     LEFT JOIN applications a ON a.job_id = j.id
   `;
 
-  const rows = source
-    ? await sql(`${base} WHERE j.source = $1 ${orderBy} LIMIT $2 OFFSET $3`, [source, limit, offset])
-    : await sql(`${base} ${orderBy} LIMIT $1 OFFSET $2`, [limit, offset]);
+  const rows = await sql(
+    `${base} ${whereSql} ${orderBy} LIMIT $${p++} OFFSET $${p++}`,
+    [...params, limit, offset]
+  );
 
-  const countRows = source
-    ? await sql("SELECT COUNT(*) as count FROM jobs WHERE source = $1", [source])
-    : await sql("SELECT COUNT(*) as count FROM jobs");
+  const countRows = await sql(
+    `SELECT COUNT(*) as count FROM jobs j ${whereSql}`,
+    params
+  );
 
   return {
     jobs: rows as Job[],
     total: Number(countRows[0].count),
   };
+}
+
+/** Delete stale jobs not re-seen in `days` (never deletes ones already applied to). */
+export async function pruneOldJobs(days: number = PRUNE_AFTER_DAYS): Promise<number> {
+  const rows = await sql(
+    `DELETE FROM jobs WHERE scraped_at < NOW() - $1::interval AND applied_at IS NULL RETURNING id`,
+    [`${days} days`]
+  );
+  return (rows as unknown[]).length;
 }
 
 export async function getJobSources(): Promise<Array<{ source: string; count: number }>> {
