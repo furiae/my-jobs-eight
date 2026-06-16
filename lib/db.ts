@@ -325,3 +325,167 @@ export async function logWorkflowExecution(data: {
   `;
   return rows[0] as WorkflowExecution;
 }
+
+// ── Pipeline CRM: contacts ────────────────────────────────────────────────────
+
+export type ContactChannel =
+  | "warm"
+  | "recruiter"
+  | "direct"
+  | "freelance"
+  | "posted";
+
+export type ContactStatus =
+  | "to_contact"
+  | "contacted"
+  | "replied"
+  | "interviewing"
+  | "offer"
+  | "closed";
+
+export const CONTACT_CHANNELS: ContactChannel[] = [
+  "warm",
+  "recruiter",
+  "direct",
+  "freelance",
+  "posted",
+];
+
+export const CONTACT_STATUSES: ContactStatus[] = [
+  "to_contact",
+  "contacted",
+  "replied",
+  "interviewing",
+  "offer",
+  "closed",
+];
+
+export interface Contact {
+  id: string;
+  name: string;
+  company: string | null;
+  role: string | null;
+  channel: ContactChannel;
+  status: ContactStatus;
+  relevance: number | null;
+  source: string | null;
+  email: string | null;
+  linkedin_url: string | null;
+  notes: string | null;
+  next_action: string | null;
+  next_action_date: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ContactSortField = "next_action_date" | "created_at" | "updated_at";
+
+export async function listContacts(opts?: {
+  status?: ContactStatus;
+  channel?: ContactChannel;
+  sortField?: ContactSortField;
+  sortDir?: SortDir;
+}): Promise<Contact[]> {
+  // sortField/sortDir are validated against fixed allowlists below before being
+  // interpolated as raw SQL. Neon's tagged template can't compose fragments, so
+  // we use the sql(string, params) call signature for the dynamic WHERE clause.
+  const sortField: ContactSortField =
+    opts?.sortField && ["next_action_date", "created_at", "updated_at"].includes(opts.sortField)
+      ? opts.sortField
+      : "next_action_date";
+  const sortDir: SortDir = opts?.sortDir === "desc" ? "desc" : "asc";
+  // NULLS LAST so contacts without a scheduled next action sort to the bottom.
+  const orderBy = `ORDER BY ${sortField} ${sortDir.toUpperCase()} NULLS LAST, updated_at DESC`;
+
+  const where: string[] = [];
+  const params: unknown[] = [];
+  let i = 1;
+  if (opts?.status) {
+    where.push(`status = $${i++}`);
+    params.push(opts.status);
+  }
+  if (opts?.channel) {
+    where.push(`channel = $${i++}`);
+    params.push(opts.channel);
+  }
+  const whereClause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+
+  const rows = await sql(
+    `SELECT * FROM contacts ${whereClause} ${orderBy}`,
+    params
+  );
+  return rows as Contact[];
+}
+
+export interface ContactInput {
+  id?: string;
+  name: string;
+  company?: string | null;
+  role?: string | null;
+  channel?: ContactChannel;
+  status?: ContactStatus;
+  relevance?: number | null;
+  source?: string | null;
+  email?: string | null;
+  linkedin_url?: string | null;
+  notes?: string | null;
+  next_action?: string | null;
+  next_action_date?: string | null;
+}
+
+export async function upsertContact(data: ContactInput): Promise<Contact> {
+  const channel: ContactChannel = data.channel ?? "posted";
+  const status: ContactStatus = data.status ?? "to_contact";
+
+  if (data.id) {
+    const rows = await sql`
+      UPDATE contacts SET
+        name = ${data.name},
+        company = ${data.company ?? null},
+        role = ${data.role ?? null},
+        channel = ${channel},
+        status = ${status},
+        relevance = ${data.relevance ?? null},
+        source = ${data.source ?? null},
+        email = ${data.email ?? null},
+        linkedin_url = ${data.linkedin_url ?? null},
+        notes = ${data.notes ?? null},
+        next_action = ${data.next_action ?? null},
+        next_action_date = ${data.next_action_date ?? null},
+        updated_at = NOW()
+      WHERE id = ${data.id}
+      RETURNING *
+    `;
+    return rows[0] as Contact;
+  }
+
+  const rows = await sql`
+    INSERT INTO contacts
+      (name, company, role, channel, status, relevance, source, email, linkedin_url, notes, next_action, next_action_date)
+    VALUES
+      (${data.name}, ${data.company ?? null}, ${data.role ?? null}, ${channel}, ${status},
+       ${data.relevance ?? null}, ${data.source ?? null}, ${data.email ?? null}, ${data.linkedin_url ?? null},
+       ${data.notes ?? null}, ${data.next_action ?? null}, ${data.next_action_date ?? null})
+    RETURNING *
+  `;
+  return rows[0] as Contact;
+}
+
+export async function updateContactStatus(
+  id: string,
+  status: ContactStatus
+): Promise<Contact | null> {
+  const rows = await sql`
+    UPDATE contacts SET status = ${status}, updated_at = NOW()
+    WHERE id = ${id}
+    RETURNING *
+  `;
+  return (rows[0] as Contact) ?? null;
+}
+
+export async function deleteContact(id: string): Promise<boolean> {
+  const rows = await sql`
+    DELETE FROM contacts WHERE id = ${id} RETURNING id
+  `;
+  return rows.length > 0;
+}
